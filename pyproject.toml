@@ -1,5 +1,5 @@
 [project]
-name = "yt-mcp-remote"
+name = "iflow-mcp_shawhint-yt-mcp-remote"
 version = "0.1.0"
 description = "Add your description here"
 readme = "README.md"
@@ -12,3 +12,6 @@ dependencies = [
     "pyjwt[crypto]>=2.8.0",
     "youtube-transcript-api>=1.2.3",
 ]
+
+[project.scripts]
+yt-mcp = "main:main"

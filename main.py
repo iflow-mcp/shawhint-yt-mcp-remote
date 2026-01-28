@@ -17,31 +17,31 @@ load_dotenv()
 auth0_domain = os.getenv("AUTH0_DOMAIN")
 resource_server_url = os.getenv("RESOURCE_SERVER_URL")
 
-if not auth0_domain:
-    raise ValueError("AUTH0_DOMAIN environment variable is required")
-if not resource_server_url:
-    raise ValueError("RESOURCE_SERVER_URL environment variable is required")
-
 # Load server instructions
 with open("prompts/server_instructions.md", "r") as file:
     server_instructions = file.read()
 
-# Initialize Auth0 token verifier
-token_verifier = create_auth0_verifier()
-
-# Create an MCP server with OAuth authentication
-mcp = FastMCP(
-    "yt-mcp",
-    instructions=server_instructions,
-    host="0.0.0.0",
-    # OAuth Configuration
-    token_verifier=token_verifier,
-    auth=AuthSettings(
-        issuer_url=AnyHttpUrl(f"https://{auth0_domain}/"),
-        resource_server_url=AnyHttpUrl(resource_server_url),
-        required_scopes=["openid", "profile", "email", "address", "phone"],
-    ),
-)
+# Initialize Auth0 token verifier only if credentials are provided
+if auth0_domain and resource_server_url:
+    token_verifier = create_auth0_verifier()
+    # Create an MCP server with OAuth authentication
+    mcp = FastMCP(
+        "yt-mcp",
+        instructions=server_instructions,
+        # OAuth Configuration
+        token_verifier=token_verifier,
+        auth=AuthSettings(
+            issuer_url=AnyHttpUrl(f"https://{auth0_domain}/"),
+            resource_server_url=AnyHttpUrl(resource_server_url),
+            required_scopes=["openid", "profile", "email", "address", "phone"],
+        ),
+    )
+else:
+    # Create an MCP server without OAuth authentication for local testing
+    mcp = FastMCP(
+        "yt-mcp",
+        instructions=server_instructions,
+    )
 
 @mcp.tool()
 def fetch_video_transcript(url: str) -> str:
@@ -80,29 +80,32 @@ def fetch_video_transcript(url: str) -> str:
         return "\n".join(formatted_entries)
 
     try:
-        # Get proxy credentials from environment
+        # Get proxy credentials from environment (optional)
         proxy_username = os.getenv("PROXY_USERNAME")
         proxy_password = os.getenv("PROXY_PASSWORD")
         proxy_url_base = os.getenv("PROXY_URL")
 
-        if not proxy_username or not proxy_password or not proxy_url_base:
-            raise ValueError("Proxy credentials not configured. Set PROXY_USERNAME, PROXY_PASSWORD, and PROXY_URL environment variables.")
+        if proxy_username and proxy_password and proxy_url_base:
+            # Use proxy if configured
+            http_proxy_url = f"http://{proxy_username}:{proxy_password}@{proxy_url_base}"
+            https_proxy_url = f"https://{proxy_username}:{proxy_password}@{proxy_url_base}"
 
-        # Construct proxy URLs with credentials
-        http_proxy_url = f"http://{proxy_username}:{proxy_password}@{proxy_url_base}"
-        https_proxy_url = f"https://{proxy_username}:{proxy_password}@{proxy_url_base}"
+            proxy_config = GenericProxyConfig(
+                http_url=http_proxy_url,
+                https_url=https_proxy_url
+            )
 
-        proxy_config = GenericProxyConfig(
-            http_url=http_proxy_url,
-            https_url=https_proxy_url
-        )
+            ytt_api = YouTubeTranscriptApi(proxy_config=proxy_config)
+            transcript = ytt_api.fetch(video_id)
+        else:
+            # Try without proxy
+            ytt_api = YouTubeTranscriptApi()
+            transcript = ytt_api.fetch(video_id)
 
-        ytt_api = YouTubeTranscriptApi(proxy_config=proxy_config)
-        transcript = ytt_api.fetch(video_id)
         return format_transcript(transcript)
 
     except Exception as e:
-        raise Exception(f"Error fetching transcript with proxy: {str(e)}")
+        raise Exception(f"Error fetching transcript: {str(e)}")
 
 @mcp.tool()
 def fetch_instructions(prompt_name: str) -> str:
@@ -111,7 +114,7 @@ def fetch_instructions(prompt_name: str) -> str:
 
     Args:
         prompt_name (str): Name of the prompt to fetch instructions for
-        Available prompts: 
+        Available prompts:
             - write_blog_post
             - write_social_post
             - write_video_chapters
@@ -124,5 +127,9 @@ def fetch_instructions(prompt_name: str) -> str:
     with open(prompt_path, "r") as f:
         return f.read()
 
+def main():
+    """Main entry point for the MCP server."""
+    mcp.run(transport='stdio')
+
 if __name__ == "__main__":
-    mcp.run(transport='streamable-http')
+    main()
